@@ -11,6 +11,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpHeaders;
@@ -21,6 +23,7 @@ import reactor.test.StepVerifier;
 
 import java.util.concurrent.TimeUnit;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -117,6 +120,49 @@ class VerifierServiceTest {
                 .create(verifierService.performTokenRequest("{\"hello\":\"world\"}"))
                 .expectError(TokenFetchException.class)
                 .verify();
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = ';', value = {
+            "400; {\"error\":\"invalid_client\"}; Error fetching the token: HTTP 400 {\"error\":\"invalid_client\"}; false",
+            "400; {\"error\":\"invalid_grant\"}; Error fetching the token: HTTP 400 {\"error\":\"invalid_grant\"}; true",
+            "403; forbidden; Error fetching the token: HTTP 403 forbidden; true"})
+    void itShouldSayWhyTheVerifierRefusedTheToken(int status, String body, String expectedMessage, boolean blamesCredential) {
+        enqueueWellKnown();
+        mockWebServer.enqueue(new MockResponse().setResponseCode(status).setBody(body));
+
+        StepVerifier
+                .create(verifierService.performTokenRequest("{}"))
+                .expectErrorSatisfies(error -> {
+                    assertThat(error).isInstanceOf(TokenFetchException.class).hasMessageStartingWith(expectedMessage);
+                    assertThat(error.getMessage().contains("POSSIBLE CAUSE")).isEqualTo(blamesCredential);
+                })
+                .verify();
+    }
+
+    @Test
+    void itShouldNotPutTheTokenInTheMessageWhenASuccessfulResponseCannotBeRead() {
+        enqueueWellKnown();
+        mockWebServer.enqueue(new MockResponse()
+                .setBody("{\"access_token\": secret-token-value}")
+                .setHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE));
+
+        StepVerifier
+                .create(verifierService.performTokenRequest("{}"))
+                .expectErrorSatisfies(error -> assertThat(error)
+                        .isInstanceOf(TokenFetchException.class)
+                        .hasMessageNotContaining("secret"))
+                .verify();
+    }
+
+    private void enqueueWellKnown() {
+        mockWebServer.enqueue(new MockResponse()
+                .setBody("{\"token_endpoint\": \"" + mockWebServer.url("/token") + "\"}")
+                .setHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE));
+        when(verifierConfig.getExternalUrl()).thenReturn(mockWebServer.url("/").toString());
+        when(verifierConfig.getWellKnownPath()).thenReturn("/.well-known/openid-configuration");
+        when(verifierConfig.getWellKnownContentType()).thenReturn("Content-Type");
+        when(verifierConfig.getWellKnownContentTypeUrlEncodedForm()).thenReturn("application/x-www-form-urlencoded");
     }
 
     @Test

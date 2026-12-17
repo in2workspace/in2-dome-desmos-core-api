@@ -39,6 +39,37 @@ class LearCredentialMachineConfigTests {
     }
 
     @Test
+    void itShouldPreferCredentialValidUntilOverExpClaim() throws JOSEException {
+        String credential = credentialInBase64(new JWTClaimsSet.Builder()
+                .expirationTime(Date.from(Instant.parse("2026-01-16T13:53:01Z")))
+                .claim("vc", Map.of("validUntil", "2027-01-01T08:00:00.000000000Z"))
+                .build());
+
+        assertThat(configFor(credential).getLearCredentialMachineExpiration()).contains(Instant.parse("2027-01-01T08:00:00Z"));
+    }
+
+    @Test
+    void itShouldReadValidUntilOfACredentialWithoutVcWrapper() throws JOSEException {
+        String credential = credentialInBase64(new JWTClaimsSet.Builder().claim("validUntil", "2027-06-30T12:00:00Z").build());
+
+        assertThat(configFor(credential).getLearCredentialMachineExpiration()).contains(Instant.parse("2027-06-30T12:00:00Z"));
+    }
+
+    @Test
+    void itShouldWarnOnlyWhenTheCredentialExpiresSoonOrHasExpired() throws JOSEException {
+        LearCredentialMachineConfig config = configFor(credentialInBase64(new JWTClaimsSet.Builder()
+                .claim("vc", Map.of("validUntil", "2027-01-01T08:00:00Z"))
+                .build()));
+
+        assertThat(config.getLearCredentialMachineExpirationWarning(Instant.parse("2026-12-02T08:00:00Z"))).isEmpty();
+        assertThat(config.getLearCredentialMachineExpirationWarning(Instant.parse("2026-12-17T08:00:00Z")))
+                .contains("LEARCredentialMachine expires in 15 days (2027-01-01T08:00:00Z): renew it");
+        assertThat(config.getLearCredentialMachineExpirationWarning(Instant.parse("2027-01-01T08:00:00Z")))
+                .hasValueSatisfying(warning -> assertThat(warning).startsWith("LEARCredentialMachine expired on 2027-01-01T08:00:00Z"));
+        assertThat(configFor(null).getLearCredentialMachineExpirationWarning(Instant.now())).isEmpty();
+    }
+
+    @Test
     void itShouldReturnEmptyWhenCredentialIsMissingOrUnreadable() {
         assertThat(configFor(null).getLearCredentialMachineExpiration()).isEmpty();
         assertThat(configFor("not-base64!").getLearCredentialMachineExpiration()).isEmpty();

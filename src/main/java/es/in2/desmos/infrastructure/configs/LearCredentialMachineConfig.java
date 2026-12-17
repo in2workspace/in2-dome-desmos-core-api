@@ -8,9 +8,11 @@ import org.springframework.context.annotation.Configuration;
 
 import java.nio.charset.StandardCharsets;
 import java.text.ParseException;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.Base64;
+import java.util.Date;
 import java.util.Map;
 import java.util.Optional;
 
@@ -21,6 +23,7 @@ public class LearCredentialMachineConfig {
     private static final String CLIENT_ASSERTION_TYPE_VALUE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
     private static final String CLIENT_ASSERTION_EXPIRATION = "2";
     private static final String CLIENT_ASSERTION_EXPIRATION_UNIT_TIME = "MINUTES";
+    private static final Duration EXPIRATION_WARNING_PERIOD = Duration.ofDays(30);
 
     private final SecurityProperties securityProperties;
 
@@ -45,8 +48,9 @@ public class LearCredentialMachineConfig {
     }
 
     /**
-     * Expiration of the LEARCredentialMachine, read from its JWT without verifying it: the "exp" claim or,
-     * failing that, the credential's validUntil / expirationDate. Only meant for logging.
+     * Expiration of the LEARCredentialMachine, read from its JWT without verifying it: the credential's validUntil /
+     * expirationDate, which is the date the Verifier checks, or, failing that, the "exp" claim of the JWT. The two can
+     * differ. Only meant for logging.
      */
     public Optional<Instant> getLearCredentialMachineExpiration() {
         String credentialBase64 = getLearCredentialMachineInBase64();
@@ -56,14 +60,29 @@ public class LearCredentialMachineConfig {
         try {
             String credentialJwt = new String(Base64.getDecoder().decode(credentialBase64), StandardCharsets.UTF_8);
             JWTClaimsSet claims = SignedJWT.parse(credentialJwt).getJWTClaimsSet();
-            if (claims.getExpirationTime() != null) {
-                return Optional.of(claims.getExpirationTime().toInstant());
-            }
+            // Without the "vc" wrapper, the credential is the payload itself
             Map<String, Object> vc = claims.getJSONObjectClaim("vc");
-            Object validUntil = vc != null ? vc.getOrDefault("validUntil", vc.get("expirationDate")) : null;
-            return validUntil != null ? Optional.of(Instant.parse(validUntil.toString())) : Optional.empty();
+            Map<String, Object> credential = vc != null ? vc : claims.getClaims();
+            Object validUntil = credential.getOrDefault("validUntil", credential.get("expirationDate"));
+            if (validUntil != null) {
+                return Optional.of(Instant.parse(validUntil.toString()));
+            }
+            return Optional.ofNullable(claims.getExpirationTime()).map(Date::toInstant);
         } catch (IllegalArgumentException | ParseException | DateTimeParseException e) {
             return Optional.empty();
         }
+    }
+
+    /**
+     * Text to log as a warning when the LEARCredentialMachine has expired or has less than 30 days left.
+     */
+    public Optional<String> getLearCredentialMachineExpirationWarning(Instant now) {
+        return getLearCredentialMachineExpiration()
+                .filter(expiration -> expiration.isBefore(now.plus(EXPIRATION_WARNING_PERIOD)))
+                .map(expiration -> expiration.isAfter(now)
+                        ? "LEARCredentialMachine expires in " + Duration.between(now, expiration).toDays()
+                            + " days (" + expiration + "): renew it"
+                        : "LEARCredentialMachine expired on " + expiration
+                            + ": the Verifier refuses the token requests of this node");
     }
 }

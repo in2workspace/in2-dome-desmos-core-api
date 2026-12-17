@@ -20,6 +20,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.stereotype.Service;
 import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.client.WebClientRequestException;
 import reactor.core.publisher.Mono;
 
 import java.text.ParseException;
@@ -31,6 +32,8 @@ import java.util.Date;
 public class VerifierServiceImpl implements VerifierService {
 
     private final WebClient oauth2VerifierWebClient;
+    private static final int MAX_LOGGED_ERROR_BODY_LENGTH = 300;
+
     private final VerifierConfig verifierConfig;
 
     // Cache to store JWKs and avoid multiple endpoint calls
@@ -156,17 +159,28 @@ public class VerifierServiceImpl implements VerifierService {
                                 })
                                 .doOnNext(r -> log.debug("Verifier token endpoint response   received"))
                                 .switchIfEmpty(Mono.fromRunnable(() -> log.warn("Verifier token endpoint returned EMPTY body")))
-                                .onErrorMap(e -> new TokenFetchException("Error fetching the token", e)));
+                                .onErrorMap(e -> new TokenFetchException("Error fetching the token: " + describeTokenError(e), e)));
+    }
+
+    // Only an error response of the Verifier or a failed connection is described: the message of any other error, such as
+    // one reading a successful response, could carry part of the token.
+    private String describeTokenError(Throwable error) {
+        if (error instanceof PerformTokenRequestException || error instanceof WebClientRequestException) {
+            return error.getMessage();
+        }
+        return error.getClass().getSimpleName();
     }
 
     private String buildTokenRequestErrorMessage(HttpStatusCode status, String body) {
-        String base = "Error fetching the token: " + body;
+        String singleLineBody = body.replaceAll("\\s+", " ").trim();
+        String message = "HTTP " + status.value() + " " + (singleLineBody.length() > MAX_LOGGED_ERROR_BODY_LENGTH
+                ? singleLineBody.substring(0, MAX_LOGGED_ERROR_BODY_LENGTH) + "..."
+                : singleLineBody);
 
-        if (status.value() == 403) {
-            return base + " | >>> POSSIBLE CAUSE: LEARCredentialMachine EXPIRED <<<";
+        if (status.value() == 403 || body.contains("invalid_grant")) {
+            return message + " | >>> POSSIBLE CAUSE: LEARCredentialMachine EXPIRED, NOT ACTIVE YET OR REVOKED <<<";
         }
 
-        return base;
+        return message;
     }
 }
-
