@@ -2,7 +2,6 @@ package es.in2.desmos.infrastructure.security;
 
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.Payload;
-import com.nimbusds.jwt.SignedJWT;
 import es.in2.desmos.infrastructure.configs.ApiConfig;
 import es.in2.desmos.infrastructure.configs.LearCredentialMachineConfig;
 import es.in2.desmos.infrastructure.configs.VerifierConfig;
@@ -14,7 +13,6 @@ import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
 
 import java.nio.charset.StandardCharsets;
-import java.text.ParseException;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
@@ -56,10 +54,9 @@ public class M2MAccessTokenProvider {
     private String createClientAssertion() {
         try {
             String vcMachineString = getVCinJWTDecodedFromBase64();
-            SignedJWT vcMachineJWT = jwtTokenProvider.getSignedJWT(vcMachineString);
-
-            Payload vcMachinePayload = vcMachineJWT.getPayload();
-            String clientId = jwtTokenProvider.getClaimFromPayload(vcMachinePayload, "sub");
+            // Not read from the credential: the current ones (learcredential.machine.w3c.3) have no "sub" claim. It must be
+            // the did:key of the node, the one the credential is bound to.
+            String clientId = apiConfig.getOrganizationId();
 
             Instant issueTime = Instant.now();
             long iat = issueTime.getEpochSecond();
@@ -84,7 +81,7 @@ public class M2MAccessTokenProvider {
             ));
 
             return jwtTokenProvider.generateTokenWithPayload(payload.toString());
-        } catch (ParseException | JOSEException e) {
+        } catch (JOSEException e) {
             log.error("Failed to create M2M client assertion JWT - check VC machine credentials and JWT configuration", e);
             throw new JwtException("Error creating JWT for M2M");
         }

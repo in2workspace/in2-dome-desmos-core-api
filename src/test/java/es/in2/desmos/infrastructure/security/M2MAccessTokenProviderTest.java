@@ -2,13 +2,13 @@ package es.in2.desmos.infrastructure.security;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nimbusds.jose.JOSEException;
-import com.nimbusds.jose.Payload;
 import com.nimbusds.jwt.SignedJWT;
 import es.in2.desmos.domain.models.OIDCAccessTokenResponse;
 import es.in2.desmos.infrastructure.configs.ApiConfig;
 import es.in2.desmos.infrastructure.configs.LearCredentialMachineConfig;
 import es.in2.desmos.infrastructure.configs.VerifierConfig;
 import es.in2.desmos.infrastructure.configs.properties.SecurityProperties;
+import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -26,6 +26,7 @@ import java.text.ParseException;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -51,9 +52,6 @@ class M2MAccessTokenProviderTest {
     @Mock
     private VerifierService verifierService;
 
-    @Mock
-    private SignedJWT signedJWT;
-
     @InjectMocks
     private M2MAccessTokenProvider m2mAccessTokenProvider;
 
@@ -66,13 +64,10 @@ class M2MAccessTokenProviderTest {
     }
 
     @Test
-    void itShouldReturnAccessToken() throws ParseException, JOSEException {
+    void itShouldReturnAccessToken() throws JOSEException {
         String expectedAccessToken = "mocked-access-token";
 
         when(verifierService.performTokenRequest(any())).thenReturn(Mono.just(new OIDCAccessTokenResponse("", "", "")));
-        when(signedJWT.getPayload()).thenReturn(new Payload(Map.of("sub", "test-client-id")));
-        when(jwtTokenProvider.getClaimFromPayload(any(), any())).thenReturn("test-client-id");
-        when(jwtTokenProvider.getSignedJWT(any())).thenReturn(signedJWT);
         when(jwtTokenProvider.generateTokenWithPayload(any())).thenReturn("mocked-client-assertion");
         when(verifierService.performTokenRequest(any())).thenReturn(Mono.just(new OIDCAccessTokenResponse(expectedAccessToken, "", "")));
         when(learCredentialMachineConfig.getClientAssertionExpiration()).thenReturn("5");
@@ -86,6 +81,35 @@ class M2MAccessTokenProviderTest {
 
     @Test
     void itShouldSendJwtDatesInSeconds() throws ParseException, GeneralSecurityException {
+        long before = Instant.now().getEpochSecond();
+        Map<String, Object> assertionClaims = requestTokenAndGetClientAssertionClaims();
+        long after = Instant.now().getEpochSecond();
+
+        assertDatesInSeconds(assertionClaims, before, after);
+        Map<String, Object> vpClaims = vpClaimsOf(assertionClaims);
+        assertDatesInSeconds(vpClaims, before, after);
+        assertThat(vpClaims).containsEntry("nbf", vpClaims.get("iat"));
+    }
+
+    @Test
+    void itShouldIdentifyTheNodeWhenTheCredentialHasNoSubClaim() throws ParseException, GeneralSecurityException {
+        String header = base64Url("{\"alg\":\"ES256\",\"typ\":\"JWT\"}");
+        String payload = base64Url("{\"validUntil\":\"2027-12-17T00:00:00Z\",\"credentialSubject\":{\"mandate\":{\"mandatee\":{\"id\":\"test-client-id\"}}}}");
+        String credential = header + "." + payload + "." + base64Url("signature");
+        when(learCredentialMachineConfig.getLearCredentialMachineInBase64())
+                .thenReturn(Base64.getEncoder().encodeToString(credential.getBytes(StandardCharsets.UTF_8)));
+
+        Map<String, Object> assertionClaims = requestTokenAndGetClientAssertionClaims();
+
+        assertThat(assertionClaims).containsEntry("iss", "test-client-id").containsEntry("sub", "test-client-id");
+        Map<String, Object> vpClaims = vpClaimsOf(assertionClaims);
+        assertThat(vpClaims).containsEntry("iss", "test-client-id").containsEntry("sub", "test-client-id");
+        assertThat(vpClaims.get("vp")).asInstanceOf(InstanceOfAssertFactories.MAP)
+                .containsEntry("holder", "test-client-id")
+                .containsEntry("verifiableCredential", List.of(credential));
+    }
+
+    private Map<String, Object> requestTokenAndGetClientAssertionClaims() throws ParseException, GeneralSecurityException {
         JwtTokenProvider realJwtTokenProvider = new JwtTokenProvider(
                 new SecurityProperties("0xd1d346bbb4e3748b370c5985face9a4e5b402dcf41d3f715a455d08144b2327f", ""),
                 new ObjectMapper(), verifierService);
@@ -98,11 +122,9 @@ class M2MAccessTokenProviderTest {
         when(verifierService.performTokenRequest(any()))
                 .thenReturn(Mono.just(new OIDCAccessTokenResponse("mocked-access-token", "", "")));
 
-        long before = Instant.now().getEpochSecond();
         StepVerifier.create(provider.getM2MAccessToken())
                 .expectNext("mocked-access-token")
                 .verifyComplete();
-        long after = Instant.now().getEpochSecond();
 
         ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
         verify(verifierService).performTokenRequest(body.capture());
@@ -111,15 +133,17 @@ class M2MAccessTokenProviderTest {
                 .map(parameter -> parameter.substring("client_assertion=".length()))
                 .findFirst()
                 .orElseThrow();
+        return SignedJWT.parse(clientAssertion).getPayload().toJSONObject();
+    }
 
-        Map<String, Object> assertionClaims = SignedJWT.parse(clientAssertion).getPayload().toJSONObject();
-        assertDatesInSeconds(assertionClaims, before, after);
-
+    private static Map<String, Object> vpClaimsOf(Map<String, Object> assertionClaims) throws ParseException {
         String vpToken = new String(
                 Base64.getDecoder().decode((String) assertionClaims.get("vp_token")), StandardCharsets.UTF_8);
-        Map<String, Object> vpClaims = SignedJWT.parse(vpToken).getPayload().toJSONObject();
-        assertDatesInSeconds(vpClaims, before, after);
-        assertThat(vpClaims).containsEntry("nbf", vpClaims.get("iat"));
+        return SignedJWT.parse(vpToken).getPayload().toJSONObject();
+    }
+
+    private static String base64Url(String text) {
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(text.getBytes(StandardCharsets.UTF_8));
     }
 
     private static void assertDatesInSeconds(Map<String, Object> claims, long before, long after) {
@@ -130,20 +154,9 @@ class M2MAccessTokenProviderTest {
     }
 
     @Test
-    void itShouldHandleErrorWhenGetSignedJwtThrowParseException() throws ParseException {
-        when(jwtTokenProvider.getSignedJWT(any())).thenThrow(ParseException.class);
-
-        StepVerifier.create(m2mAccessTokenProvider.getM2MAccessToken())
-                .expectErrorMatches(JwtException.class::isInstance)
-                .verify();
-    }
-
-    @Test
-    void itShouldHandleErrorWhenGetSignedJwtThrowJOSEExceptionException() throws ParseException, JOSEException {
-        when(jwtTokenProvider.getSignedJWT(any())).thenReturn(signedJWT);
+    void itShouldHandleErrorWhenSigningThePresentationFails() throws JOSEException {
         when(learCredentialMachineConfig.getClientAssertionExpiration()).thenReturn("5");
         when(learCredentialMachineConfig.getClientAssertionExpirationUnitTime()).thenReturn("MINUTES");
-        when(jwtTokenProvider.getClaimFromPayload(any(), any())).thenReturn("test-client-id");
         when(jwtTokenProvider.generateTokenWithPayload(any())).thenThrow(JOSEException.class);
 
         StepVerifier.create(m2mAccessTokenProvider.getM2MAccessToken())
@@ -152,11 +165,9 @@ class M2MAccessTokenProviderTest {
     }
 
     @Test
-    void itShouldHandleErrorWhenGetSignedJwtThrowJOSEExceptionException2() throws ParseException, JOSEException {
-        when(jwtTokenProvider.getSignedJWT(any())).thenReturn(signedJWT);
+    void itShouldHandleErrorWhenSigningTheClientAssertionFails() throws JOSEException {
         when(learCredentialMachineConfig.getClientAssertionExpiration()).thenReturn("5");
         when(learCredentialMachineConfig.getClientAssertionExpirationUnitTime()).thenReturn("MINUTES");
-        when(jwtTokenProvider.getClaimFromPayload(any(), any())).thenReturn("test-client-id");
         when(verifierConfig.getExternalUrl()).thenReturn("https://test-verifier.com");
         when(jwtTokenProvider.generateTokenWithPayload(any()))
                 .thenReturn("mocked-client-assertion")

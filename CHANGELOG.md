@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Released]: v2.0.29
 - Fix DEV and DEV2 rejecting the tokens of the DEV2 verifier: the `test` profile now uses its URL with the `/verifier` path, which is the issuer of its tokens since the verifier moved
 - Send the dates (`iat`, `exp`, `nbf`) of the client assertion and of its verifiable presentation in seconds, as the JWT standard requires, instead of milliseconds: the next version of the verifier rejects them in milliseconds
+- Support the LEARCredentialMachine in the `learcredential.machine.w3c.3` format, which has no `sub` claim: the token request identifies the node with its configured organization identifier (OPERATOR_ORGANIZATION_IDENTIFIER), which must be the did:key of the credential
 - Log at startup the expiration of the LEARCredentialMachine that the verifier checks (`validUntil`) instead of the `exp` of its JWT, which can be another date
 - Log a WARN at startup and before the daily synchronization when the LEARCredentialMachine has expired or has less than 30 days left
 - Log why the verifier refused a token (HTTP status and error) in the line of the failed operation, and point to the LEARCredentialMachine also when the verifier answers `invalid_grant`
