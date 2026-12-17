@@ -12,7 +12,6 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.Base64;
-import java.util.Date;
 import java.util.Map;
 import java.util.Optional;
 
@@ -67,7 +66,9 @@ public class LearCredentialMachineConfig {
             if (validUntil != null) {
                 return Optional.of(Instant.parse(validUntil.toString()));
             }
-            return Optional.ofNullable(claims.getExpirationTime()).map(Date::toInstant);
+            return claims.getExpirationTime() != null
+                    ? Optional.of(claims.getExpirationTime().toInstant())
+                    : Optional.empty();
         } catch (IllegalArgumentException | ParseException | DateTimeParseException e) {
             return Optional.empty();
         }
