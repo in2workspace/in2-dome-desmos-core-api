@@ -62,11 +62,11 @@ public class M2MAccessTokenProvider {
             String clientId = jwtTokenProvider.getClaimFromPayload(vcMachinePayload, "sub");
 
             Instant issueTime = Instant.now();
-            long iat = issueTime.toEpochMilli();
+            long iat = issueTime.getEpochSecond();
             long exp = issueTime.plus(
                     Long.parseLong(learCredentialMachineConfig.getClientAssertionExpiration()),
                     ChronoUnit.valueOf(learCredentialMachineConfig.getClientAssertionExpirationUnitTime())
-            ).toEpochMilli();
+            ).getEpochSecond();
 
             String vpTokenJWTString = createVPTokenJWT(vcMachineString, clientId, iat, exp);
 
