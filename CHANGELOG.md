@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Released]: v2.0.29
+- Fix DEV and DEV2 rejecting the tokens of the DEV2 verifier: the `test` profile now uses its URL with the `/verifier` path, which is the issuer of its tokens since the verifier moved
+- Send the dates (`iat`, `exp`, `nbf`) of the client assertion and of its verifiable presentation in seconds, as the JWT standard requires, instead of milliseconds: the next version of the verifier rejects them in milliseconds
+- Support the LEARCredentialMachine in the `learcredential.machine.w3c.3` format, which has no `sub` claim: the token request identifies the node with its configured organization identifier (OPERATOR_ORGANIZATION_IDENTIFIER), which must be the did:key of the credential
+- Log at startup the expiration of the LEARCredentialMachine that the verifier checks (`validUntil`) instead of the `exp` of its JWT, which can be another date
+- Log a WARN at startup and before the daily synchronization when the LEARCredentialMachine has expired or has less than 30 days left
+- Log why the verifier refused a token (HTTP status and error) in the line of the failed operation, and point to the LEARCredentialMachine also when the verifier answers `invalid_grant`
+
 ## [Released]: v2.0.28
 - Fix the subentities written to the broker with a blockchain event or a P2P synchronization being re-notarized as PRODUCER: the broker notification of that write was taken as a local change, published to the DLT and the next synchronization announced the subentity as an entity of this node. Each subentity now gets a RETRIEVED/CONSUMER audit record with the hash of the written body before the write, so its notification is recognised as self-generated
 - Stop auditing as PUBLISHED/PRODUCER, in the P2P discovery of the local entities, an entity that has no PUBLISHED record but was retrieved from another node: it is announced with its broker hash and gets no new audit record

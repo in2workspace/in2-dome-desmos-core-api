@@ -244,6 +244,8 @@ public class ApplicationRunner {
                     learCredentialMachineConfig.getLearCredentialMachineExpiration()
                             .map(Instant::toString)
                             .orElse("unknown"));
+            learCredentialMachineConfig.getLearCredentialMachineExpirationWarning(Instant.now())
+                    .ifPresent(warning -> log.warn("{} ProcessID: {} - {}", INIT, processId, warning));
         } catch (RuntimeException e) {
             log.warn("{} ProcessID: {} - Could not log the node configuration: {}", INIT, processId, e.getMessage());
         }
